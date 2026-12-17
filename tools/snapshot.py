@@ -22,6 +22,9 @@ differences a static host forces:
 Links are rewritten in pages only. The sitemap and the feeds are saved as
 notecrumbs serves them.
 
+One thing is added. notecrumbs gives its pages no icon, so each page gets
+the owner's picture, which is already in its top bar, as its icon.
+
 Uses only the standard library.
 """
 
@@ -59,6 +62,10 @@ MAX_NAME_BYTES = 255 - len(".html")
 # extension if it has one (`.png`, `.json`).
 KEPT_NAME_CHARS = 40
 EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,5}$")
+
+# The owner's picture in the top bar of every page notecrumbs renders in
+# personal mode: their profile picture, or notecrumbs' default one.
+OWNER_AVATAR = re.compile(r'<img class="nc-brand-avatar" src="([^"]+)"')
 
 
 def log(message):
@@ -275,6 +282,15 @@ class Snapshot:
         moved = html.escape(origin + published + hash_sign + fragment, quote=True)
         return f'{attribute}="{moved}"'
 
+    @staticmethod
+    def with_icon(page):
+        """`page` with the owner's picture as its icon, unless it has an icon."""
+        avatar = OWNER_AVATAR.search(page)
+        if avatar is None or 'rel="icon"' in page:
+            return page
+        icon = f'<link rel="icon" href="{avatar.group(1)}" />'
+        return page.replace("</head>", f"  {icon}\n  </head>", 1)
+
     def redirect_page(self, target):
         url = html.escape(self.base_url + self.published_path(target), quote=True)
         return (
@@ -311,7 +327,7 @@ class Snapshot:
             self.write("redirects", target, True, self.redirect_page(final))
             self.enqueue(final)
         else:
-            page = LINK.sub(self.follow, body.decode())
+            page = LINK.sub(self.follow, self.with_icon(body.decode()))
             self.write("pages", target, True, page.encode())
 
     def run(self):

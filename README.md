@@ -36,3 +36,6 @@ The site is written to `_site`, and the synced notes are kept in `nostrdb`
 for the next run. Links in the pages are absolute, so they lead to the
 published site rather than to the local copy.
 
+The site's icon is your profile picture, cut round with ImageMagick. If
+ImageMagick is not installed, the icon is the picture as it is.
+

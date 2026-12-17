@@ -23,9 +23,11 @@ Links are rewritten in pages only. The sitemap and the feeds are saved as
 notecrumbs serves them.
 
 One thing is added. notecrumbs gives its pages no icon, so each page gets
-the owner's picture, which is already in its top bar, as its icon.
+the owner's picture, which is already in its top bar, as its icon. The
+picture is cut round, as notecrumbs shows it, and saved as `/favicon.png`.
 
-Uses only the standard library.
+Uses only the standard library, and ImageMagick to cut the icon round.
+Without ImageMagick the icon is the owner's picture as it is.
 """
 
 import argparse
@@ -33,10 +35,12 @@ import hashlib
 import html
 import http.client
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from collections import Counter, deque
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urljoin
@@ -66,10 +70,46 @@ EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,5}$")
 # The owner's picture in the top bar of every page notecrumbs renders in
 # personal mode: their profile picture, or notecrumbs' default one.
 OWNER_AVATAR = re.compile(r'<img class="nc-brand-avatar" src="([^"]+)"')
+# Where that picture is saved once it is cut round, and its width and height
+# in pixels.
+ICON_PATH = "/favicon.png"
+ICON_SIZE = 128
+# The most that is downloaded of a picture hosted elsewhere, in bytes.
+MAX_PICTURE_BYTES = 20_000_000
 
 
 def log(message):
     print(f"snapshot: {message}", file=sys.stderr, flush=True)
+
+
+def round_png(picture):
+    """`picture`, the bytes of an image file, as a round PNG `ICON_SIZE` wide.
+
+    Raises OSError if ImageMagick is missing, ValueError if it can't read
+    the picture, and subprocess.TimeoutExpired if it takes too long.
+    """
+    magick = shutil.which("magick") or shutil.which("convert")
+    if magick is None:
+        raise OSError("ImageMagick is not installed")
+    size = f"{ICON_SIZE}x{ICON_SIZE}"
+    middle = (ICON_SIZE - 1) / 2
+    command = [
+        magick,
+        # The first frame, if the picture is animated.
+        "-[0]", "-auto-orient",
+        # Fill a square, cutting off what sticks out of it.
+        "-resize", f"{size}^", "-gravity", "center", "-extent", size, "+gravity", "+repage",
+        # A white disc on black, which becomes the square's opacity.
+        "(", "-size", size, "xc:black", "-fill", "white",
+        "-draw", f"circle {middle},{middle} {middle},0", ")",
+        "-alpha", "off", "-compose", "CopyOpacity", "-composite",
+        "-strip", "png:-",
+    ]
+    result = subprocess.run(command, input=picture, capture_output=True, timeout=60)
+    if result.returncode != 0 or not result.stdout:
+        error = result.stderr.decode(errors="replace").strip()
+        raise ValueError(f"ImageMagick could not read the picture: {error[:300]}")
+    return result.stdout
 
 
 class Notecrumbs:
@@ -198,6 +238,8 @@ class Snapshot:
         self.bytes = 0
         self.skipped = {}
         self.posts = 0
+        # The icon pages get, by the owner's picture they show: see `icon_of`.
+        self.icons = {}
 
     def target_of(self, url):
         """The target `url` names on this site, or None if it points elsewhere."""
@@ -282,13 +324,43 @@ class Snapshot:
         moved = html.escape(origin + published + hash_sign + fragment, quote=True)
         return f'{attribute}="{moved}"'
 
-    @staticmethod
-    def with_icon(page):
+    def picture(self, url):
+        """The bytes of the image at `url`, on this site or elsewhere."""
+        target = self.target_of(url)
+        if target is not None:
+            status, _, body, _ = self.server.get(target)
+            if status != 200:
+                raise OSError(f"notecrumbs answered HTTP {status} for {target}")
+            return body
+        if not url.startswith(("https://", "http://")):
+            raise ValueError(f"{url[:80]} is not a web address")
+        request = urllib.request.Request(url, headers={"User-Agent": "notecrumbs-snapshot"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.read(MAX_PICTURE_BYTES)
+
+    def icon_of(self, avatar):
+        """The link pages showing the owner's picture `avatar` use as their icon.
+
+        Both are attribute values, as they are written in a page. The first
+        call cuts the picture round and saves it as `ICON_PATH`. If that can't
+        be done, the icon is the picture itself.
+        """
+        if avatar not in self.icons:
+            try:
+                png = round_png(self.picture(html.unescape(avatar)))
+                self.write("files", ICON_PATH, False, png)
+                self.icons[avatar] = ICON_PATH
+            except (OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as err:
+                log(f"the icon is the owner's picture as it is, not cut round: {err}")
+                self.icons[avatar] = avatar
+        return self.icons[avatar]
+
+    def with_icon(self, page):
         """`page` with the owner's picture as its icon, unless it has an icon."""
         avatar = OWNER_AVATAR.search(page)
         if avatar is None or 'rel="icon"' in page:
             return page
-        icon = f'<link rel="icon" href="{avatar.group(1)}" />'
+        icon = f'<link rel="icon" href="{self.icon_of(avatar.group(1))}" />'
         return page.replace("</head>", f"  {icon}\n  </head>", 1)
 
     def redirect_page(self, target):
@@ -327,7 +399,9 @@ class Snapshot:
             self.write("redirects", target, True, self.redirect_page(final))
             self.enqueue(final)
         else:
-            page = LINK.sub(self.follow, self.with_icon(body.decode()))
+            # The icon goes in last: it is a file made here, not a link to
+            # follow to notecrumbs.
+            page = self.with_icon(LINK.sub(self.follow, body.decode()))
             self.write("pages", target, True, page.encode())
 
     def run(self):

@@ -52,11 +52,13 @@ jobs:
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      # Needed to build notecrumbs and, as shared libraries, to run it.
-      - name: Install fontconfig, freetype and OpenSSL
+      # fontconfig, freetype and OpenSSL are needed to build notecrumbs and, as
+      # shared libraries, to run it. tools/snapshot.py cuts the site's icon
+      # round with ImageMagick.
+      - name: Install fontconfig, freetype, OpenSSL and ImageMagick
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libfreetype6-dev libssl-dev
+          sudo apt-get install -y libfontconfig1-dev libfreetype6-dev libssl-dev imagemagick
 
       # The build takes a while, so the binary is kept per notecrumbs commit.
       - name: Restore the notecrumbs binary

@@ -1,0 +1,100 @@
+# Publishes https://glima.github.io: a static snapshot of what notecrumbs
+# (https://github.com/damus-io/notecrumbs) serves in personal mode for one
+# npub. GitHub Pages can't run a server, so this runs notecrumbs here, lets it
+# sync from relays, saves every page (tools/snapshot.py) and deploys the files.
+#
+# Needs Settings > Pages > Source set to "GitHub Actions".
+name: Publish
+
+on:
+  schedule:
+    # Once a day. Off the hour, where scheduled runs queue up.
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+env:
+  NPUB: npub1c09t5gp382u2g37e4tjs73002pdgg4x9wj8kpcxwqy65r7qwyreq42tecr
+  BASE_URL: https://glima.github.io
+  NOTECRUMBS_REPO: damus-io/notecrumbs
+  # The head of https://github.com/damus-io/notecrumbs/pull/61, followed as
+  # the PR is updated. Once it is merged, change this to `master`.
+  NOTECRUMBS_REF: refs/pull/61/head
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a run in progress is left to finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve the notecrumbs commit
+        id: notecrumbs
+        run: |
+          sha=$(git ls-remote "https://github.com/$NOTECRUMBS_REPO" "$NOTECRUMBS_REF" | awk 'NR == 1 { print $1 }')
+          if [ -z "$sha" ]; then
+            echo "::error::$NOTECRUMBS_REF not found in $NOTECRUMBS_REPO"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # Needed to build notecrumbs and, as shared libraries, to run it.
+      - name: Install fontconfig, freetype and OpenSSL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libfreetype6-dev libssl-dev
+
+      # The build takes a while, so the binary is kept per notecrumbs commit.
+      - name: Restore the notecrumbs binary
+        id: binary
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/notecrumbs
+          key: notecrumbs-${{ runner.os }}-${{ steps.notecrumbs.outputs.sha }}
+
+      - name: Check out notecrumbs
+        if: steps.binary.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.NOTECRUMBS_REPO }}
+          ref: ${{ steps.notecrumbs.outputs.sha }}
+          path: notecrumbs-src
+
+      - name: Build notecrumbs
+        if: steps.binary.outputs.cache-hit != 'true'
+        run: cargo install --locked --path notecrumbs-src
+
+      # nostrdb carries over from the last run, so a run only syncs what is
+      # new. Each run saves its own copy and restores the most recent one.
+      # A new notecrumbs commit starts from an empty database.
+      - name: Restore nostrdb
+        uses: actions/cache@v6
+        with:
+          path: nostrdb
+          key: nostrdb-${{ steps.notecrumbs.outputs.sha }}-${{ github.run_id }}
+          restore-keys: nostrdb-${{ steps.notecrumbs.outputs.sha }}-
+
+      - name: Sync from relays and save the site
+        run: python3 tools/snapshot.py --npub "$NPUB" --base-url "$BASE_URL" --db-dir nostrdb --out _site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v5

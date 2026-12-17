@@ -6,7 +6,7 @@ notecrumbs never fetches on request: every page comes from what relay sync
 has stored. So this starts notecrumbs, waits for the sync, saves every page
 reachable from the index and the sitemap, and stops it again.
 
-The saved tree answers at the same URLs notecrumbs does, with three
+The saved tree answers at the same URLs notecrumbs does, with four
 differences a static host forces:
 
 - A page `/a/b` is saved as `a/b.html`, which GitHub Pages serves at `/a/b`.
@@ -14,11 +14,19 @@ differences a static host forces:
   those pages are saved as `/page/<time>/` and links to them are rewritten.
 - A redirect (a note's bech32 URL to its permalink, say) becomes a page
   that refreshes to its target.
+- A file name can be at most 255 bytes long, and some URLs are longer (a
+  `nevent` that carries relay hints, say). Those are saved under the start
+  of their name plus a hash of the whole URL, and links to them are
+  rewritten.
+
+Links are rewritten in pages only. The sitemap and the feeds are saved as
+notecrumbs serves them.
 
 Uses only the standard library.
 """
 
 import argparse
+import hashlib
 import html
 import http.client
 import re
@@ -43,6 +51,14 @@ LINK = re.compile(r'(href|src|content)="([^"]+)"')
 SITEMAP_LOC = re.compile(r"<loc>([^<]+)</loc>")
 REDIRECTS = (301, 302, 307, 308)
 MAX_REDIRECTS = 5
+
+# The longest name a URL's last segment is saved under, in bytes: what a file
+# system allows, less the `.html` a page's file gets.
+MAX_NAME_BYTES = 255 - len(".html")
+# What a longer name keeps: this many characters from its start, and its
+# extension if it has one (`.png`, `.json`).
+KEPT_NAME_CHARS = 40
+EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,5}$")
 
 
 def log(message):
@@ -175,7 +191,6 @@ class Snapshot:
         self.bytes = 0
         self.skipped = {}
         self.posts = 0
-        self.paging_link = re.compile(re.escape(base_url) + r"/\?before=(\d+)")
 
     def target_of(self, url):
         """The target `url` names on this site, or None if it points elsewhere."""
@@ -198,6 +213,15 @@ class Snapshot:
         """Where `target` lives on the static site."""
         if target.startswith("/?before="):
             return f"/page/{target.removeprefix('/?before=')}/"
+        directory, _, name = target.rpartition("/")
+        name = unquote(name)
+        if len(name.encode()) > MAX_NAME_BYTES:
+            extension = EXTENSION.search(name)
+            short = (
+                f"{name[:KEPT_NAME_CHARS]}-{hashlib.sha256(target.encode()).hexdigest()[:16]}"
+                f"{extension.group() if extension else ''}"
+            )
+            return f"{directory}/{quote(short, safe='')}"
         return target
 
     def file_of(self, target, is_page):
@@ -223,10 +247,33 @@ class Snapshot:
         self.bytes += len(data)
 
     def enqueue(self, url):
+        """Queue the target `url` names, if it is on this site. Returns the target."""
         target = self.target_of(url)
         if target is not None and target not in self.seen:
             self.seen.add(target)
             self.queue.append(target)
+        return target
+
+    def follow(self, link):
+        """Queue what a link in a page points to (`link` is a `LINK` match).
+
+        Returns the text to put in its place: the link as it is, unless its
+        target is published somewhere else, and then a link to there.
+        """
+        attribute, value = link.groups()
+        url = html.unescape(value)
+        if attribute == "content" and not url.startswith(self.base_url + "/"):
+            return link.group()
+        target = self.enqueue(url)
+        if target is None:
+            return link.group()
+        published = self.published_path(target)
+        if published == target:
+            return link.group()
+        origin = self.base_url if url.startswith(self.base_url) else ""
+        _, hash_sign, fragment = url.partition("#")
+        moved = html.escape(origin + published + hash_sign + fragment, quote=True)
+        return f'{attribute}="{moved}"'
 
     def redirect_page(self, target):
         url = html.escape(self.base_url + self.published_path(target), quote=True)
@@ -264,11 +311,7 @@ class Snapshot:
             self.write("redirects", target, True, self.redirect_page(final))
             self.enqueue(final)
         else:
-            page = body.decode()
-            for attribute, link in LINK.findall(page):
-                if attribute != "content" or link.startswith(self.base_url + "/"):
-                    self.enqueue(html.unescape(link))
-            page = self.paging_link.sub(self.base_url + r"/page/\1/", page)
+            page = LINK.sub(self.follow, body.decode())
             self.write("pages", target, True, page.encode())
 
     def run(self):

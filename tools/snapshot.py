@@ -6,6 +6,12 @@ notecrumbs never fetches on request: every page comes from what relay sync
 has stored. So this starts notecrumbs, waits for the sync, saves every page
 reachable from the index and the sitemap, and stops it again.
 
+notecrumbs runs with `--owner-only`: the pages are the owner's own posts,
+their top-level notes and articles. Other people's notes and profiles, and
+the owner's replies, have no page. What a post quotes or mentions shows in
+it, but is not a link. The flag is in https://github.com/glima/notecrumbs,
+not in damus-io/notecrumbs.
+
 The saved tree answers at the same URLs notecrumbs does, with four
 differences a static host forces:
 
@@ -113,7 +119,8 @@ def round_png(picture):
 
 
 class Notecrumbs:
-    """A notecrumbs process in personal mode, listening on localhost."""
+    """A notecrumbs process in personal mode, serving only the owner's posts,
+    listening on localhost."""
 
     def __init__(self, binary, npub, base_url, db_dir, port):
         self.port = port
@@ -123,6 +130,7 @@ class Notecrumbs:
             [
                 binary,
                 "--mode", "personal",
+                "--owner-only",
                 "--npub", npub,
                 "--base-url", base_url,
                 "--db-dir", str(db_dir),

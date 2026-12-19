@@ -1,7 +1,6 @@
 # glima.github.io
 
-Gustavo's nostr notes at <https://glima.github.io>, rendered by
-[notecrumbs](https://github.com/damus-io/notecrumbs).
+Gustavo's nostr notes at <https://glima.github.io>, rendered by notecrumbs.
 
 notecrumbs is a server and GitHub Pages only serves files, so the site is a
 snapshot. Once a day [the Publish workflow](.github/workflows/publish.yml)
@@ -9,6 +8,15 @@ builds notecrumbs, runs it in personal mode, lets it sync from relays, saves
 every page with [`tools/snapshot.py`](tools/snapshot.py) and deploys the
 result. A new note shows up with the next run; **Actions > Publish > Run
 workflow** runs one right away.
+
+The site has my own posts and nothing else: my top-level notes and articles.
+My replies, and other people's notes and profiles, have no page. A post
+shows what it quotes and mentions, but not as links.
+
+notecrumbs is built from [glima/notecrumbs](https://github.com/glima/notecrumbs),
+a fork of [damus-io/notecrumbs](https://github.com/damus-io/notecrumbs). The
+fork has the `--owner-only` flag that limits the site to my posts, and fixes
+that upstream lacks.
 
 The npub, the site's URL and the notecrumbs version are the `env` values at
 the top of the workflow.
@@ -23,7 +31,8 @@ repository, and sends an email when it does. Re-enable it under **Actions**.
 
 ## Running it locally
 
-With `notecrumbs` on the `PATH`:
+With `notecrumbs` from the fork on the `PATH` (`cargo install --locked --git
+https://github.com/glima/notecrumbs`), or its path given with `--notecrumbs`:
 
 ```sh
 python3 tools/snapshot.py \

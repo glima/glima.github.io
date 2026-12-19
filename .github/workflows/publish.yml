@@ -1,7 +1,7 @@
 # Publishes https://glima.github.io: a static snapshot of what notecrumbs
-# (https://github.com/damus-io/notecrumbs) serves in personal mode for one
-# npub. GitHub Pages can't run a server, so this runs notecrumbs here, lets it
-# sync from relays, saves every page (tools/snapshot.py) and deploys the files.
+# serves in personal mode for one npub, limited to that npub's own posts.
+# GitHub Pages can't run a server, so this runs notecrumbs here, lets it sync
+# from relays, saves every page (tools/snapshot.py) and deploys the files.
 #
 # Needs Settings > Pages > Source set to "GitHub Actions".
 name: Publish
@@ -17,10 +17,11 @@ on:
 env:
   NPUB: npub1c09t5gp382u2g37e4tjs73002pdgg4x9wj8kpcxwqy65r7qwyreq42tecr
   BASE_URL: https://glima.github.io
-  NOTECRUMBS_REPO: damus-io/notecrumbs
-  # The head of https://github.com/damus-io/notecrumbs/pull/61, followed as
-  # the PR is updated. Once it is merged, change this to `master`.
-  NOTECRUMBS_REF: refs/pull/61/head
+  # A fork of https://github.com/damus-io/notecrumbs. It has the `--owner-only`
+  # flag that tools/snapshot.py passes, and fixes to embedded quotes and to
+  # permalinks. Upstream has neither. The build is the head of its master.
+  NOTECRUMBS_REPO: glima/notecrumbs
+  NOTECRUMBS_REF: refs/heads/master
 
 permissions:
   contents: read
